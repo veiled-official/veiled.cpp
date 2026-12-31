@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>veiled.cpp — Official C++20 SDK for Veiled</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0b0d14;
+        --card: #131724;
+        --text: #e6eaf5;
+        --muted: #9aa4bf;
+        --accent: #7c8cff;
+        --border: #23293d;
+      }
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.6;
+      }
+      main {
+        max-width: 860px;
+        margin: 0 auto;
+        padding: 3rem 1.5rem 5rem;
+      }
+      h1, h2 {
+        line-height: 1.25;
+      }
+      h1 {
+        font-size: 2.25rem;
+        margin-bottom: 0.5rem;
+      }
+      p.lead {
+        color: var(--muted);
+        font-size: 1.1rem;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 1.25rem 1.5rem;
+        margin: 1.5rem 0;
+      }
+      pre {
+        background: #080a10;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 1rem;
+        overflow-x: auto;
+        font-size: 0.9rem;
+      }
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>veiled.cpp</h1>
+      <p class="lead">
+        Official modern C++20 Bot API v10 client, Gateway v10 (<code>zlib-stream</code>)
+        inflater &amp; framing, OpenSSL 3 Ed25519 interaction verifier, and zero-code-change
+        <code>D++ (DPP)</code> migration header for <a href="https://veiled.lol">Veiled</a>.
+      </p>
+
+      <div class="card">
+        <h2>Build with CMake</h2>
+        <pre><code>cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+ctest --test-dir build --output-on-failure</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>REST v10 + Automatic 429 Backoff</h2>
+        <pre><code>#include "veiled/veiled.hpp"
+
+veiled::RestClient rest(std::getenv("VEILED_TOKEN"));
+auto me = rest.get_current_user();
+auto msg = rest.create_message("400001", R"({"content":"Hello Veiled!"})");
+rest.delete_message("400001", "500001", "cleanup &amp; moderation");</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>Gateway v10 (zlib-stream) &amp; Ed25519</h2>
+        <pre><code>veiled::GatewayClient gw(token, 513);
+std::string ws_url = gw.url(); // wss://gateway.veiled.lol/?v=10&amp;encoding=json&amp;compress=zlib-stream
+auto frame = gw.process_binary_frame(compressed_chunk);
+
+bool valid = veiled::verify_interaction_signature(pub_hex, sig_hex, timestamp, raw_body);</code></pre>
+      </div>
+
+      <div class="card">
+        <h2>Zero-Code-Change D++ (DPP) Compatibility</h2>
+        <pre><code>#include "veiled/compat/dpp_compat.hpp"
+
+auto api = veiled::compat::dpp::api_base();     // https://api.veiled.lol/api/v10
+auto gw  = veiled::compat::dpp::gateway_url();  // wss://gateway.veiled.lol/?v=10&amp;encoding=json&amp;compress=zlib-stream
+auto cdn = veiled::compat::dpp::cdn_base();     // https://cdn.veiled.lol
+auto url = veiled::compat::dpp::rewrite_url("https://discord.com/api/v10/users/@me");</code></pre>
+      </div>
+    </main>
+  </body>
+</html>
