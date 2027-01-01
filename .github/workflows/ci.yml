@@ -45,3 +45,15 @@ jobs:
           cmake -S /tmp/veiled-cpp-consumer -B /tmp/veiled-cpp-consumer/build -DCMAKE_PREFIX_PATH=/tmp/veiled-cpp-install
           cmake --build /tmp/veiled-cpp-consumer/build -j
           /tmp/veiled-cpp-consumer/build/consumer
+      - name: Release archive dry-run
+        run: |
+          rm -rf stage dist
+          cmake --install build --prefix stage
+          mkdir -p dist
+          ARCHIVE="veiled-cpp-dryrun-linux-x86_64.tar.gz"
+          tar -czf "dist/${ARCHIVE}" -C stage .
+          (cd dist && sha256sum "${ARCHIVE}" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          CONTENTS="$(tar -tzf "dist/${ARCHIVE}")"
+          printf '%s\n' "$CONTENTS" | grep -Eq '^(\./)?share/licenses/veiled/LICENSE$'
+          printf '%s\n' "$CONTENTS" | grep -Eq '^(\./)?lib/cmake/veiled/veiledConfig\.cmake$'
+          ! printf '%s\n' "$CONTENTS" | grep -q "${ARCHIVE}"
