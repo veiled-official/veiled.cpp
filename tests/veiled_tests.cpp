@@ -354,6 +354,12 @@ private:
             } else {
                 resp_body = R"({"pruned":3})";
             }
+        } else if (req.path == "/api/v10/channels/bad-id" && req.method == "GET") {
+            status_line = "HTTP/1.1 400 Bad Request";
+            resp_body = R"({"code":50035,"message":"Invalid Form Body"})";
+        } else if (req.path == "/api/v10/guilds/boom" && req.method == "GET") {
+            status_line = "HTTP/1.1 500 Internal Server Error";
+            resp_body = R"({"message":"Internal Server Error"})";
         } else if (req.method == "DELETE") {
             status_line = "HTTP/1.1 204 No Content";
             resp_body.clear();
@@ -456,6 +462,228 @@ void test_rest_loopback() {
     CHECK(saw_encoded_reason);
     CHECK(saw_soundboard_float);
     CHECK(saw_bearer_override);
+
+    const auto bad = rest.get_channel("bad-id");
+    CHECK(!bad.ok());
+    CHECK(bad.status == 400);
+    CHECK(bad.body.find("50035") != std::string::npos);
+
+    const auto err500 = rest.get_guild("boom");
+    CHECK(!err500.ok());
+    CHECK(err500.status == 500);
+    CHECK(err500.body.find("Internal Server Error") != std::string::npos);
+}
+
+bool ws_test_send_frame(int fd, uint8_t opcode, const uint8_t* data, std::size_t len) {
+    std::vector<uint8_t> frame;
+    frame.reserve(10 + len);
+    frame.push_back(static_cast<uint8_t>(0x80u | (opcode & 0x0Fu)));
+    if (len <= 125) {
+        frame.push_back(static_cast<uint8_t>(len));
+    } else if (len <= 65535) {
+        frame.push_back(126u);
+        frame.push_back(static_cast<uint8_t>((len >> 8) & 0xFFu));
+        frame.push_back(static_cast<uint8_t>(len & 0xFFu));
+    } else {
+        frame.push_back(127u);
+        const uint64_t ulen = static_cast<uint64_t>(len);
+        for (int s = 56; s >= 0; s -= 8) {
+            frame.push_back(static_cast<uint8_t>((ulen >> s) & 0xFFu));
+        }
+    }
+    frame.insert(frame.end(), data, data + len);
+    std::size_t sent = 0;
+    while (sent < frame.size()) {
+        const ssize_t n = ::send(fd, frame.data() + sent, frame.size() - sent, MSG_NOSIGNAL);
+        if (n <= 0) return false;
+        sent += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+bool ws_test_recv_exact(int fd, uint8_t* dst, std::size_t len) {
+    std::size_t got = 0;
+    while (got < len) {
+        const ssize_t n = ::recv(fd, dst + got, len - got, 0);
+        if (n <= 0) return false;
+        got += static_cast<std::size_t>(n);
+    }
+    return true;
+}
+
+bool ws_test_recv_client_frame(int fd, uint8_t& opcode, std::string& payload) {
+    uint8_t hdr[2]{};
+    if (!ws_test_recv_exact(fd, hdr, 2)) return false;
+    opcode = static_cast<uint8_t>(hdr[0] & 0x0Fu);
+    const bool masked = (hdr[1] & 0x80u) != 0;
+    uint64_t len = static_cast<uint64_t>(hdr[1] & 0x7Fu);
+    if (len == 126) {
+        uint8_t ext[2]{};
+        if (!ws_test_recv_exact(fd, ext, 2)) return false;
+        len = (static_cast<uint64_t>(ext[0]) << 8) | static_cast<uint64_t>(ext[1]);
+    } else if (len == 127) {
+        uint8_t ext[8]{};
+        if (!ws_test_recv_exact(fd, ext, 8)) return false;
+        len = 0;
+        for (int i = 0; i < 8; ++i) len = (len << 8) | static_cast<uint64_t>(ext[i]);
+    }
+    uint8_t mask[4]{};
+    if (masked && !ws_test_recv_exact(fd, mask, 4)) return false;
+    payload.assign(static_cast<std::size_t>(len), '\0');
+    if (len > 0 && !ws_test_recv_exact(fd, reinterpret_cast<uint8_t*>(payload.data()), payload.size())) {
+        return false;
+    }
+    if (masked) {
+        for (std::size_t i = 0; i < payload.size(); ++i) {
+            payload[i] = static_cast<char>(static_cast<uint8_t>(payload[i]) ^ mask[i % 4]);
+        }
+    }
+    return true;
+}
+
+void test_gateway_live_ws_loopback() {
+    std::cout << "[test] Live RFC 6455 WebSocket loopback (HELLO -> IDENTIFY -> READY -> HEARTBEAT/ACK + zlib-stream)...\n";
+
+    const int lfd = ::socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(lfd >= 0);
+    int opt = 1;
+    ::setsockopt(lfd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    CHECK(::bind(lfd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    CHECK(::listen(lfd, 4) == 0);
+
+    socklen_t alen = sizeof(addr);
+    CHECK(::getsockname(lfd, reinterpret_cast<sockaddr*>(&addr), &alen) == 0);
+    const uint16_t port = ntohs(addr.sin_port);
+
+    std::atomic<bool> saw_identify{false};
+    std::atomic<bool> saw_heartbeat{false};
+    std::atomic<bool> saw_close{false};
+
+    std::thread server_thread([&]() {
+        const int cfd = ::accept(lfd, nullptr, nullptr);
+        if (cfd < 0) return;
+
+        std::string req;
+        char buf[2048];
+        while (req.find("\r\n\r\n") == std::string::npos) {
+            const ssize_t n = ::recv(cfd, buf, sizeof(buf), 0);
+            if (n <= 0) {
+                ::close(cfd);
+                return;
+            }
+            req.append(buf, static_cast<std::size_t>(n));
+        }
+
+        std::string sec_key;
+        {
+            std::istringstream iss(req);
+            std::string line;
+            while (std::getline(iss, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                const auto colon = line.find(':');
+                if (colon != std::string::npos) {
+                    std::string k = line.substr(0, colon);
+                    for (char& c : k) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (k == "sec-websocket-key") {
+                        sec_key = line.substr(colon + 1);
+                        while (!sec_key.empty() && sec_key.front() == ' ') sec_key.erase(sec_key.begin());
+                    }
+                }
+            }
+        }
+
+        const std::string combined = sec_key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+        uint8_t digest[20]{};
+        unsigned int dlen = 0;
+        EVP_Digest(combined.data(), combined.size(), digest, &dlen, EVP_sha1(), nullptr);
+        char accept_b64[64]{};
+        const int b64_len = EVP_EncodeBlock(
+            reinterpret_cast<unsigned char*>(accept_b64), digest, static_cast<int>(dlen));
+        const std::string accept_str(accept_b64, static_cast<std::size_t>(b64_len));
+
+        const std::string resp =
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            "Sec-WebSocket-Accept: " + accept_str + "\r\n\r\n";
+        (void)::send(cfd, resp.data(), resp.size(), MSG_NOSIGNAL);
+
+        z_stream def{};
+        deflateInit(&def, Z_DEFAULT_COMPRESSION);
+
+        auto send_zlib = [&](std::string_view json) {
+            const auto compressed = zlib_sync_compress(def, json);
+            return ws_test_send_frame(cfd, 0x2u, compressed.data(), compressed.size());
+        };
+
+        send_zlib(R"({"op":10,"d":{"heartbeat_interval":50}})");
+
+        while (true) {
+            uint8_t op = 0;
+            std::string body;
+            if (!ws_test_recv_client_frame(cfd, op, body)) break;
+            if (op == 0x8u) {
+                saw_close.store(true);
+                break;
+            }
+            if (op == 0x1u) {
+                if (body.find("\"op\":2") != std::string::npos) {
+                    saw_identify.store(true);
+                    send_zlib(
+                        R"({"op":0,"s":1,"t":"READY","d":{"session_id":"sess-live-cpp","resume_gateway_url":"ws://127.0.0.1/resume"}})");
+                } else if (body.find("\"op\":1") != std::string::npos) {
+                    saw_heartbeat.store(true);
+                    send_zlib(R"({"op":11})");
+                }
+            }
+        }
+
+        deflateEnd(&def);
+        ::close(cfd);
+    });
+
+    veiled::GatewayClient gw(
+        "live.test.token", 513, "ws://127.0.0.1:" + std::to_string(port));
+
+    bool saw_hello = false;
+    bool saw_ready = false;
+    bool saw_ack = false;
+
+    const bool ran = gw.connect_and_run([&](const veiled::GatewayFrame& frame) -> bool {
+        if (frame.op == veiled::opcode::HELLO) {
+            saw_hello = true;
+            return true;
+        }
+        if (frame.op == veiled::opcode::DISPATCH && frame.t.has_value() && *frame.t == "READY") {
+            saw_ready = true;
+            CHECK(gw.send_heartbeat());
+            return true;
+        }
+        if (frame.op == veiled::opcode::HEARTBEAT_ACK) {
+            saw_ack = true;
+            return false;
+        }
+        return true;
+    }, true);
+
+    server_thread.join();
+    ::close(lfd);
+
+    CHECK(ran);
+    CHECK(saw_hello);
+    CHECK(saw_ready);
+    CHECK(saw_ack);
+    CHECK(saw_identify.load());
+    CHECK(saw_heartbeat.load());
+    CHECK(saw_close.load());
+    CHECK(gw.session_id() == "sess-live-cpp");
+    CHECK(gw.heartbeat_acked());
+    CHECK(!gw.is_connected());
 }
 
 }
@@ -465,6 +693,7 @@ int main() {
     test_gateway_and_zlib();
     test_dpp_compat();
     test_rest_loopback();
+    test_gateway_live_ws_loopback();
 
     if (g_failures > 0) {
         std::cerr << "\nFAILED with " << g_failures << " assertion failure(s).\n";

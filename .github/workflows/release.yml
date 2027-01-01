@@ -13,6 +13,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release tag
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          match = re.search(r"\bVERSION\s+(\d+\.\d+\.\d+)\b", Path("CMakeLists.txt").read_text())
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not match or tag != "v" + match.group(1):
+              raise SystemExit("Release tag does not match CMake project version")
+          PY
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -25,9 +36,13 @@ jobs:
       - name: Package release archive
         run: |
           cmake --install build --prefix stage
-          tar -czf "veiled-cpp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" -C stage .
+          ARCHIVE="veiled-cpp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          tar -czf "${ARCHIVE}" -C stage .
+          sha256sum "${ARCHIVE}" > SHA256SUMS.txt
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: "veiled-cpp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          files: |
+            veiled-cpp-${{ github.ref_name }}-linux-x86_64.tar.gz
+            SHA256SUMS.txt
           generate_release_notes: true
