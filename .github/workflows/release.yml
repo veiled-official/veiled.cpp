@@ -13,6 +13,17 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: Validate release tag
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          match = re.search(r"\bVERSION\s+(\d+\.\d+\.\d+)\b", Path("CMakeLists.txt").read_text())
+          tag = os.environ["GITHUB_REF_NAME"]
+          if not match or tag != "v" + match.group(1):
+              raise SystemExit("Release tag does not match CMake project version")
+          PY
       - name: Install dependencies
         run: |
           sudo apt-get update
