@@ -494,27 +494,26 @@ bool GatewayClient::send_ws_frame(uint8_t opcode, const uint8_t* data, std::size
         return false;
     }
 
-    std::vector<uint8_t> frame;
-    frame.reserve(14 + len);
-    frame.push_back(static_cast<uint8_t>(0x80u | (opcode & 0x0Fu)));
-
-    if (len <= 125) {
-        frame.push_back(static_cast<uint8_t>(0x80u | len));
-    } else if (len <= 65535) {
-        frame.push_back(static_cast<uint8_t>(0x80u | 126u));
-        frame.push_back(static_cast<uint8_t>((len >> 8) & 0xFFu));
-        frame.push_back(static_cast<uint8_t>(len & 0xFFu));
+    if ((len != 0 && data == nullptr) || len > 64ULL * 1024ULL * 1024ULL) return false;
+    const std::size_t header = len <= 125 ? 2 : len <= 65535 ? 4 : 10;
+    std::vector<uint8_t> frame(header + sizeof(mask) + len);
+    frame[0] = static_cast<uint8_t>(0x80u | (opcode & 0x0Fu));
+    if (header == 2) {
+        frame[1] = static_cast<uint8_t>(0x80u | len);
+    } else if (header == 4) {
+        frame[1] = 0xFE;
+        frame[2] = static_cast<uint8_t>((len >> 8) & 0xFFu);
+        frame[3] = static_cast<uint8_t>(len & 0xFFu);
     } else {
-        frame.push_back(static_cast<uint8_t>(0x80u | 127u));
+        frame[1] = 0xFF;
         const uint64_t ulen = static_cast<uint64_t>(len);
-        for (int shift = 56; shift >= 0; shift -= 8) {
-            frame.push_back(static_cast<uint8_t>((ulen >> shift) & 0xFFu));
+        for (std::size_t i = 0; i < 8; ++i) {
+            frame[2 + i] = static_cast<uint8_t>((ulen >> (56 - 8 * i)) & 0xFFu);
         }
     }
-
-    frame.insert(frame.end(), mask, mask + 4);
+    for (std::size_t i = 0; i < sizeof(mask); ++i) frame[header + i] = mask[i];
     for (std::size_t i = 0; i < len; ++i) {
-        frame.push_back(static_cast<uint8_t>(data[i] ^ mask[i % 4]));
+        frame[header + sizeof(mask) + i] = static_cast<uint8_t>(data[i] ^ mask[i % 4]);
     }
     return ws_write_all(frame.data(), frame.size());
 }
