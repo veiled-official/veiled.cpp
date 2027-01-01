@@ -1,6 +1,7 @@
 name: Release
 
 on:
+  pull_request:
   push:
     tags:
       - "v*"
@@ -19,6 +20,7 @@ jobs:
           apt-get install -y git ca-certificates python3
       - uses: actions/checkout@v4
       - name: Validate release tag
+        if: github.event_name == 'push'
         run: |
           python3 - <<'PY'
           import os
@@ -31,8 +33,7 @@ jobs:
           PY
       - name: Install dependencies
         run: |
-          apt-get update
-          apt-get install -y g++ cmake python3 libcurl4-openssl-dev zlib1g-dev libssl-dev
+          apt-get install -y g++ cmake libcurl4-openssl-dev zlib1g-dev libssl-dev
       - name: Configure, build, and test
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DVEILED_STRICT_WARNINGS=ON
@@ -52,6 +53,7 @@ jobs:
           cmake -S consumer -B consumer-build -DCMAKE_PREFIX_PATH="$PWD/stage"
           cmake --build consumer-build
       - name: Create GitHub Release
+        if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
           files: |
