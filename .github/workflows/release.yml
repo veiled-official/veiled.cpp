@@ -42,7 +42,11 @@ jobs:
       - name: Package release archive
         run: |
           cmake --install build --prefix stage
-          ARCHIVE="veiled-cpp-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
+          version="$GITHUB_REF_NAME"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            version="pr-check"
+          fi
+          ARCHIVE="veiled-cpp-${version}-linux-x86_64.tar.gz"
           tar -czf "${ARCHIVE}" -C stage .
           sha256sum "${ARCHIVE}" > SHA256SUMS.txt
       - name: Link installed SDK into the reference bot
