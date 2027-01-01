@@ -106,7 +106,7 @@ void test_gateway_and_zlib() {
 
     const std::string hello_json = R"({"op":10,"d":{"heartbeat_interval":41250}})";
     const std::string ready_json =
-        R"({"op":0,"s":1,"t":"READY","d":{"session_id":"sess-abc","resume_gateway_url":"wss:
+        R"({"op":0,"s":1,"t":"READY","d":{"session_id":"sess-abc","resume_gateway_url":"wss://resume.veiled.lol"}})";
     const std::string ack_json = R"({"op":11})";
 
     const auto c1 = zlib_sync_compress(def, hello_json);
