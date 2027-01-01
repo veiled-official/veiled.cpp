@@ -33,6 +33,7 @@ target_link_libraries(veiled
     PUBLIC
         CURL::libcurl
         ZLIB::ZLIB
+        OpenSSL::SSL
         OpenSSL::Crypto
         Threads::Threads
 )

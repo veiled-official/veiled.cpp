@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -8,6 +10,9 @@
 #include <vector>
 
 #include <zlib.h>
+
+typedef struct ssl_ctx_st SSL_CTX;
+typedef struct ssl_st SSL;
 
 namespace veiled {
 
@@ -60,6 +65,10 @@ public:
         std::string token,
         uint64_t intents = 513,
         std::string base_url = std::string(kDefaultGatewayBase));
+    ~GatewayClient();
+
+    GatewayClient(const GatewayClient&) = delete;
+    GatewayClient& operator=(const GatewayClient&) = delete;
 
     static std::string build_gateway_url(
         std::string_view base_url = kDefaultGatewayBase,
@@ -106,6 +115,16 @@ public:
     void reset_inflater();
     void set_session(std::string session_id, int64_t sequence);
 
+    bool connect(bool compress_zlib_stream = true, std::string_view override_url = {});
+    bool send_text(std::string_view text);
+    bool send_heartbeat();
+    std::optional<GatewayFrame> read_frame();
+    bool connect_and_run(
+        const std::function<bool(const GatewayFrame&)>& on_frame,
+        bool compress_zlib_stream = true);
+    void close();
+    bool is_connected() const noexcept { return sock_fd_ >= 0; }
+
     const std::string& session_id() const noexcept { return session_id_; }
     const std::string& resume_gateway_url() const noexcept { return resume_gateway_url_; }
     std::optional<int64_t> last_sequence() const noexcept { return last_sequence_; }
@@ -115,6 +134,11 @@ public:
     bool heartbeat_acked() const noexcept { return heartbeat_acked_; }
 
 private:
+    bool ws_write_all(const uint8_t* data, std::size_t len);
+    bool ws_read_exact(uint8_t* dst, std::size_t len);
+    bool send_ws_frame(uint8_t opcode, const uint8_t* data, std::size_t len);
+    bool read_ws_message(uint8_t& out_opcode, std::vector<uint8_t>& out_payload);
+
     std::string token_;
     uint64_t intents_;
     std::string base_url_;
@@ -124,6 +148,13 @@ private:
     std::optional<int64_t> last_sequence_;
     std::optional<int64_t> heartbeat_interval_ms_;
     bool heartbeat_acked_ = true;
+
+    int sock_fd_ = -1;
+    SSL_CTX* ssl_ctx_ = nullptr;
+    SSL* ssl_ = nullptr;
+    std::vector<uint8_t> read_buf_;
+    std::size_t read_pos_ = 0;
+    std::mutex write_mu_;
 };
 
 }
