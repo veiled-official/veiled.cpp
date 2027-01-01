@@ -21,6 +21,8 @@ add_library(veiled STATIC
 )
 add_library(veiled::veiled ALIAS veiled)
 
+target_compile_features(veiled PUBLIC cxx_std_20)
+
 target_include_directories(veiled
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -62,6 +64,8 @@ if(VEILED_BUILD_TESTS)
 endif()
 
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
 install(TARGETS veiled
     EXPORT veiledTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -73,4 +77,23 @@ install(EXPORT veiledTargets
     FILE veiledTargets.cmake
     NAMESPACE veiled::
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/veiledConfig.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfig.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/veiledConfigVersion.cmake
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/veiled
+)
+install(FILES LICENSE
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/veiled
 )

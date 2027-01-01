@@ -20,3 +20,28 @@ jobs:
         run: cmake --build build -j
       - name: Run CTest
         run: ctest --test-dir build --output-on-failure
+      - name: Test install and downstream find_package(veiled)
+        run: |
+          cmake --install build --prefix /tmp/veiled-cpp-install
+          test -f /tmp/veiled-cpp-install/lib/cmake/veiled/veiledConfig.cmake
+          test -f /tmp/veiled-cpp-install/lib/cmake/veiled/veiledConfigVersion.cmake
+          test -f /tmp/veiled-cpp-install/lib/cmake/veiled/veiledTargets.cmake
+          test -f /tmp/veiled-cpp-install/share/licenses/veiled/LICENSE
+          mkdir -p /tmp/veiled-cpp-consumer
+          cat <<'EOF' > /tmp/veiled-cpp-consumer/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.16)
+          project(veiled_cpp_consumer LANGUAGES CXX)
+          find_package(veiled REQUIRED)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE veiled::veiled)
+          EOF
+          cat <<'EOF' > /tmp/veiled-cpp-consumer/main.cpp
+          #include "veiled/veiled.hpp"
+          int main() {
+              veiled::GatewayClient gw("test-token", 513);
+              return gw.url().empty() ? 1 : 0;
+          }
+          EOF
+          cmake -S /tmp/veiled-cpp-consumer -B /tmp/veiled-cpp-consumer/build -DCMAKE_PREFIX_PATH=/tmp/veiled-cpp-install
+          cmake --build /tmp/veiled-cpp-consumer/build -j
+          /tmp/veiled-cpp-consumer/build/consumer
