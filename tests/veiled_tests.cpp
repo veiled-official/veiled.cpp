@@ -193,6 +193,21 @@ void test_dpp_compat() {
     CHECK(
         dpp::rewrite_url("https://discord.com.evil.example/api/v10/users/@me") ==
         "https://discord.com.evil.example/api/v10/users/@me");
+
+    dpp::ClusterEndpoints local{
+        "http://127.0.0.1:4915/api/v10",
+        "ws://127.0.0.1:4915/?v=10&encoding=json",
+        "http://127.0.0.1:4915/cdn"
+    };
+    CHECK(
+        dpp::rewrite_url("https://discord.com/api/v9/users/@me", local) ==
+        "http://127.0.0.1:4915/api/v10/users/@me");
+    CHECK(
+        dpp::rewrite_url("wss://gateway.discord.gg/?v=10&encoding=json", local) ==
+        "ws://127.0.0.1:4915/?v=10&encoding=json");
+    CHECK(
+        dpp::rewrite_url("https://cdn.discordapp.com/avatars/1/hash.png", local) ==
+        "http://127.0.0.1:4915/cdn/avatars/1/hash.png");
 }
 
 struct RecordedRequest {
