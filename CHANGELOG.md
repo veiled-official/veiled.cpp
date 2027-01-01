@@ -2,6 +2,10 @@
 
 All notable changes to `veiled.cpp` will be documented in this file.
 
+## [0.1.1]
+
+- Build Linux release libraries on Debian Bookworm and verify that an external CMake project can link the reference bot against the installed SDK.
+
 ## [0.1.0] - 2026-12-31
 
 ### Added
